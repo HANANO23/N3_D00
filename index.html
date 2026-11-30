@@ -5124,6 +5124,7 @@
     let streak = 0;
     let stats = { total: 0, correct: 0 };
     let sessionWrongMap = new Map(); // 이번 세트에서 틀린 단어 추적 (kanji -> item)
+    let sessionConsecutiveCorrectMap = new Map();
 
     // DOM 참조
     const categorySelect = document.getElementById("categorySelect");
@@ -5404,6 +5405,7 @@
       let filtered = [];
 
       sessionWrongMap.clear();
+      sessionConsecutiveCorrectMap.clear();
       if (sessionSummaryBox) sessionSummaryBox.classList.remove("show");
 
       const chunkSize = Math.ceil(all.length / 3);
@@ -5440,7 +5442,20 @@
         }
       }
 
-      currentList = isRandom ? shuffle(filtered) : filtered;
+      const weakWords = [];
+      const normalWords = [];
+
+      filtered.forEach((word) => {
+        const m = masteryMap[word.kanji] || { correct: 0, wrong: 0 };
+        const isWeak = (m.wrong || 0) > 0 || (m.correct || 0) === 0;
+        if (isWeak) weakWords.push(word);
+        else normalWords.push(word);
+      });
+
+      const orderedWeak = isRandom ? shuffle(weakWords) : weakWords;
+      const orderedNormal = isRandom ? shuffle(normalWords) : normalWords;
+
+      currentList = [...orderedWeak, ...orderedNormal];
       currentIndex = 0;
       renderCard();
     }
@@ -5605,14 +5620,26 @@
         stats.correct += 1;
         streak += 1;
         sessionWrongMap.delete(item.kanji);
+
+        const nextStreak = (sessionConsecutiveCorrectMap.get(item.kanji) || 0) + 1;
+        sessionConsecutiveCorrectMap.set(item.kanji, nextStreak);
+
+        // 이번 세션에서 2연속 정답이면 남은 큐에서 해당 단어 제거 (현재 카드 제외)
+        if (nextStreak >= 2) {
+          currentList = currentList.filter((w, idx) => idx === currentIndex || w.kanji !== item.kanji);
+        }
+
         masteryMap[item.kanji] = {
           correct: (prevMastery.correct || 0) + 1,
           wrong: prevMastery.wrong || 0
         };
         resultBanner.className = "result-banner correct";
-        resultTitle.textContent = bannerMessage;
+        resultTitle.textContent = nextStreak >= 2
+          ? `${bannerMessage} · 2연속 정답으로 이번 회독에서 제외!`
+          : bannerMessage;
       } else {
         streak = 0;
+        sessionConsecutiveCorrectMap.set(item.kanji, 0);
         sessionWrongMap.set(item.kanji, item);
         masteryMap[item.kanji] = {
           correct: prevMastery.correct || 0,
@@ -5705,7 +5732,7 @@
       feedbackArea.classList.add("show");
       updateStatsUI();
 
-      setTimeout(() => nextBtn.focus(), 30);
+      setTimeout(() => nextBtn.focus({ preventScroll: true }), 30);
     }
 
     function handleDontKnow() {
@@ -5788,16 +5815,17 @@
     }
 
     function goNext() {
-      if ("speechSynthesis" in window) {
-        try { window.speechSynthesis.cancel(); } catch (e) {}
-      }
-      currentIndex += 1;
-      if (currentIndex >= currentList.length) {
-        showSessionCompleteSummary();
-        return;
-      }
-      renderCard();
-    }
+  if ("speechSynthesis" in window) {
+    try { window.speechSynthesis.cancel(); } catch (e) {}
+  }
+  currentIndex += 1;
+  if (currentIndex >= currentList.length) {
+    showSessionCompleteSummary();
+    return;
+  }
+  renderCard();
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
 
     // 단어 추가 / 편집 모달 제어
     function openWordEditorModal(editIdx = -1) {
@@ -6140,6 +6168,18 @@
         const item = currentList[currentIndex];
         speakJapanese(item.ttsKana || item.kana || item.kanji);
       }
+    });
+    document.addEventListener("keydown", (e) => {
+      if (addModalBackdrop.classList.contains("open") || manageModalBackdrop.classList.contains("open")) return;
+      if (!isAnswered || e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+
+      const activeTag = document.activeElement && document.activeElement.tagName;
+      if (activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT" || activeTag === "BUTTON") {
+        return;
+      }
+
+      e.preventDefault();
+      goNext();
     });
 
     dontKnowBtn.addEventListener("click", handleDontKnow);
